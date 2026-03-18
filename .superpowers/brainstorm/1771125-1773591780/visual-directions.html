@@ -1,0 +1,168 @@
+<h2>Atlas VM Agent: Visual Directions</h2>
+<p class="subtitle">Engineer-facing redesign options tuned for "precision instrument" + "living memory system". Click the one that feels closest.</p>
+
+<div class="section" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;align-items:start;">
+  <div class="card" data-choice="a" onclick="toggleSelect(this)">
+    <div class="card-image">
+      <div class="mockup">
+        <div class="mockup-header">A. Instrument Panel</div>
+        <div class="mockup-body" style="padding:14px;background:#05070c;">
+          <div style="display:flex;gap:10px;margin-bottom:12px;">
+            <div style="width:120px;height:18px;border:1px solid rgba(255,255,255,.12);border-radius:999px;background:rgba(255,255,255,.03);"></div>
+            <div style="flex:1;height:18px;border:1px solid rgba(255,255,255,.12);border-radius:999px;background:rgba(255,255,255,.03);"></div>
+            <div style="width:74px;height:18px;border-radius:999px;background:linear-gradient(90deg,#0ea5e9,#38bdf8);"></div>
+          </div>
+          <div style="display:grid;grid-template-columns:110px 1fr;gap:12px;">
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <div style="height:60px;border:1px solid rgba(255,255,255,.08);background:#0b1020;"></div>
+              <div style="height:60px;border:1px solid rgba(255,255,255,.08);background:#0b1020;"></div>
+              <div style="height:60px;border:1px solid rgba(255,255,255,.08);background:#0b1020;"></div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:10px;">
+              <div style="height:72px;border:1px solid rgba(255,255,255,.08);background:linear-gradient(180deg,#0a1020,#090c14);"></div>
+              <div style="height:130px;border:1px solid rgba(255,255,255,.08);background:#070a11;"></div>
+              <div style="height:40px;border:1px solid rgba(255,255,255,.08);background:#0b0f18;"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>Instrument Panel</h3>
+      <p>Graphite, exacting, almost lab-grade. The UI feels like calibrated equipment rather than a chat app.</p>
+      <div class="pros-cons" style="margin-top:14px;">
+        <div class="pros">
+          <h4>Best at</h4>
+          <ul>
+            <li>Signal clarity</li>
+            <li>Dense engineering workflows</li>
+            <li>Operational confidence</li>
+          </ul>
+        </div>
+        <div class="cons">
+          <h4>Risk</h4>
+          <ul>
+            <li>Can undersell APCMS magic</li>
+            <li>Might feel colder than Atlas deserves</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" data-choice="b" onclick="toggleSelect(this)">
+    <div class="card-image">
+      <div class="mockup">
+        <div class="mockup-header">B. Memory Atlas</div>
+        <div class="mockup-body" style="padding:14px;background:#07080d;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+            <div style="width:140px;height:18px;background:linear-gradient(90deg,rgba(251,191,36,.8),rgba(14,165,233,.75));border-radius:999px;"></div>
+            <div style="width:82px;height:18px;border-radius:999px;background:rgba(251,191,36,.18);border:1px solid rgba(251,191,36,.35);"></div>
+          </div>
+          <div style="height:72px;border:1px solid rgba(255,255,255,.08);background:
+            radial-gradient(circle at 16% 50%, rgba(14,165,233,.22), transparent 24%),
+            radial-gradient(circle at 44% 30%, rgba(251,191,36,.18), transparent 20%),
+            radial-gradient(circle at 78% 55%, rgba(16,185,129,.18), transparent 20%),
+            #0a0d14;
+            margin-bottom:12px;"></div>
+          <div style="display:grid;grid-template-columns:1fr 86px;gap:10px;">
+            <div style="display:flex;flex-direction:column;gap:10px;">
+              <div style="height:90px;border:1px solid rgba(255,255,255,.08);background:#0b0f18;"></div>
+              <div style="height:90px;border:1px solid rgba(255,255,255,.08);background:#0b0f18;"></div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <div style="height:58px;border:1px solid rgba(251,191,36,.28);background:rgba(251,191,36,.08);"></div>
+              <div style="height:58px;border:1px solid rgba(14,165,233,.28);background:rgba(14,165,233,.08);"></div>
+              <div style="height:58px;border:1px solid rgba(16,185,129,.28);background:rgba(16,185,129,.08);"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>Memory Atlas</h3>
+      <p>The remembered state becomes visible and atmospheric. APCMS stops being a hidden subsystem and becomes the soul of the interface.</p>
+      <div class="pros-cons" style="margin-top:14px;">
+        <div class="pros">
+          <h4>Best at</h4>
+          <ul>
+            <li>Making APCMS legible</li>
+            <li>Showing evolving context</li>
+            <li>Giving the product a signature feel</li>
+          </ul>
+        </div>
+        <div class="cons">
+          <h4>Risk</h4>
+          <ul>
+            <li>Can drift into theatrical</li>
+            <li>Less mechanically exact</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" data-choice="c" onclick="toggleSelect(this)">
+    <div class="card-image">
+      <div class="mockup">
+        <div class="mockup-header">C. Command Weave</div>
+        <div class="mockup-body" style="padding:14px;background:#05070d;">
+          <div style="display:flex;gap:10px;margin-bottom:12px;align-items:center;">
+            <div style="width:116px;height:18px;border:1px solid rgba(255,255,255,.12);border-radius:999px;background:#0b0f18;"></div>
+            <div style="width:72px;height:18px;border-radius:999px;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.3);"></div>
+            <div style="width:72px;height:18px;border-radius:999px;background:rgba(14,165,233,.16);border:1px solid rgba(14,165,233,.32);"></div>
+            <div style="flex:1;height:18px;border:1px solid rgba(255,255,255,.08);border-radius:999px;background:#0b0f18;"></div>
+          </div>
+          <div style="display:grid;grid-template-columns:96px 1fr 120px;gap:10px;">
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <div style="height:52px;border:1px solid rgba(255,255,255,.08);background:#0b1020;"></div>
+              <div style="height:52px;border:1px solid rgba(255,255,255,.08);background:#0b1020;"></div>
+              <div style="height:52px;border:1px solid rgba(255,255,255,.08);background:#0b1020;"></div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:10px;">
+              <div style="height:58px;border:1px solid rgba(255,255,255,.08);background:linear-gradient(180deg,#0d1320,#0a0d14);"></div>
+              <div style="height:68px;border-left:2px solid rgba(14,165,233,.42);border-right:1px solid rgba(255,255,255,.08);border-top:1px solid rgba(255,255,255,.08);border-bottom:1px solid rgba(255,255,255,.08);background:#080c14;"></div>
+              <div style="height:68px;border-left:2px solid rgba(251,191,36,.42);border-right:1px solid rgba(255,255,255,.08);border-top:1px solid rgba(255,255,255,.08);border-bottom:1px solid rgba(255,255,255,.08);background:#080c14;"></div>
+              <div style="height:40px;border:1px solid rgba(255,255,255,.08);background:#0b0f18;"></div>
+            </div>
+            <div style="height:244px;border:1px solid rgba(255,255,255,.08);background:linear-gradient(180deg,#03060b,#0a0f18);"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>Command Weave</h3>
+      <p>Precision shell, but with memory and runtime state woven directly into the workflow. Less showy than B, less sterile than A.</p>
+      <div class="pros-cons" style="margin-top:14px;">
+        <div class="pros">
+          <h4>Best at</h4>
+          <ul>
+            <li>Balancing rigor with identity</li>
+            <li>Keeping terminal, chat, and memory in one story</li>
+            <li>Feeling distinctly Atlas</li>
+          </ul>
+        </div>
+        <div class="cons">
+          <h4>Risk</h4>
+          <ul>
+            <li>Requires the most restraint to execute well</li>
+            <li>More design work up front</li>
+          </ul>
+        </div>
+      </div>
+      <p style="margin-top:14px;"><strong>Recommended:</strong> this is the strongest fit for engineers who want the interface to feel exacting without becoming emotionally flat.</p>
+    </div>
+  </div>
+</div>
+
+<div class="section" style="margin-top:20px;">
+  <div class="mockup">
+    <div class="mockup-header">What changes no matter which direction wins</div>
+    <div class="mockup-body" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;">
+      <div class="placeholder">No emoji icons. Real icon system, real status language.</div>
+      <div class="placeholder">Memory becomes a first-class surface, not a buried tab.</div>
+      <div class="placeholder">Terminal stops competing with chat and starts complementing it.</div>
+      <div class="placeholder">One visual hierarchy. Fewer equal-weight pills and chrome fragments.</div>
+    </div>
+  </div>
+</div>

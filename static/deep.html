@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Deep Agent</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Jura:wght@300;400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/deep.css?v=2">
+</head>
+<body>
+  <div id="auth-overlay" class="auth-overlay" style="display:none">
+    <div class="auth-box">
+      <div class="auth-kicker">Deep Agent</div>
+      <h2>Enter PIN</h2>
+      <input id="auth-key" type="password" placeholder="PIN" autocomplete="off" inputmode="numeric">
+      <button id="auth-submit" type="button">Connect</button>
+    </div>
+  </div>
+
+  <header class="deep-header">
+    <div>
+      <div class="deep-kicker">LangChain + OpenRouter</div>
+      <h1>Deep Agent</h1>
+    </div>
+    <div class="deep-toolbar">
+      <span id="status-pill" class="status-pill is-off">Offline</span>
+      <select id="model-select"></select>
+      <button id="session-new" type="button">New Session</button>
+      <button id="btn-reset" type="button">Reset</button>
+    </div>
+  </header>
+
+  <main class="deep-layout">
+    <aside class="deep-sidebar">
+      <div class="sidebar-head">
+        <div>
+          <div class="sidebar-kicker">Sessions</div>
+          <h2>Deep History</h2>
+        </div>
+      </div>
+      <div id="session-list" class="session-list"></div>
+    </aside>
+    <section class="deep-chat-shell">
+      <div class="deep-intro">
+        <div>
+          <div class="sidebar-kicker">Isolated Runtime</div>
+          <h2>Research-first conversation</h2>
+        </div>
+        <p>Separate sessions, separate memory, separate backend.</p>
+      </div>
+      <div id="messages" class="messages"></div>
+      <div class="composer">
+        <textarea id="chat-input" rows="1" placeholder="Ask Deep Agent something ambitious…"></textarea>
+        <button id="send-btn" type="button">Send</button>
+      </div>
+      <div class="deep-status-bar">
+        <label><input type="checkbox" id="auto-scroll-toggle" checked> Auto-Scroll</label>
+        <span id="status-bar-text">Ready</span>
+      </div>
+    </section>
+  </main>
+  <script src="/static/marked.min.js"></script>
+  <script src="/static/deep_app.js?v=2"></script>
+</body>
+</html>

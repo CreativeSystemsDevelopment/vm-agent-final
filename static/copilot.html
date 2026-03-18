@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VM Agent</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='10' fill='%2306080d'/%3E%3Cpath d='M18 3 8 18h6l-2 11 12-17h-7l1-9Z' fill='%2300d4ff'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Jura:wght@200;300;400;500;600&family=IBM+Plex+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css?v=6">
+  <link rel="stylesheet" href="/static/xterm.css">
+</head>
+<body>
+  <div class="ambient-glow" style="top:-120px;left:18%;animation-delay:-2s"></div>
+  <div class="ambient-glow" style="bottom:-140px;right:16%;animation-delay:-7s"></div>
+
+  <!-- Auth overlay -->
+  <div id="auth-overlay" style="display:none">
+    <div class="auth-box">
+      <h2>VM Agent</h2>
+      <p>Enter your PIN to connect.</p>
+      <input id="auth-key" type="password" placeholder="PIN" autocomplete="off" inputmode="numeric" />
+      <button id="auth-submit">Connect</button>
+    </div>
+  </div>
+
+  <!-- Header -->
+  <header id="header">
+    <div class="header-left">
+      <span class="logo">VM Agent</span>
+      <span id="status-dot" class="dot dot-off" title="Disconnected"></span>
+      <div id="memory-indicators" class="memory-indicators" title="Memory activity">
+        <span class="memory-label">MEM</span>
+        <span id="memory-read-dot" class="mini-dot mini-dot-off" title="Memory retrieval"></span>
+        <span id="memory-store-dot" class="mini-dot mini-dot-off" title="Memory storage"></span>
+        <span id="memory-debug-text" class="memory-debug-text">idle</span>
+      </div>
+    </div>
+    <div class="header-center">
+      <select id="model-select" title="Select model">
+        <option value="">Loading models…</option>
+      </select>
+    </div>
+    <div class="header-right">
+      <button id="btn-chat" class="tab-btn active" title="Chat">Chat</button>
+      <button id="btn-term" class="tab-btn" title="Terminal">Terminal</button>
+      <button id="btn-memory" class="tab-btn" title="Memory">Memory</button>
+      <button id="btn-theme" class="icon-btn" title="Theme">Theme</button>
+      <button id="btn-settings" class="icon-btn" title="Settings">⚙</button>
+      <button id="btn-reset" class="icon-btn" title="Reset conversation">↺</button>
+    </div>
+  </header>
+
+  <!-- Main panels -->
+  <div id="main">
+    <aside id="session-panel">
+      <div class="session-header">
+        <div>
+          <span class="session-kicker">Sessions</span>
+          <h3>Session List</h3>
+        </div>
+        <button id="session-new" class="btn-secondary btn-sm" type="button" title="New session">New</button>
+      </div>
+      <div id="session-list"></div>
+    </aside>
+    <div id="chat-panel">
+      <div id="chat-stream-header">
+        <div>
+          <div class="panel-kicker">Atlas Operator Console</div>
+          <h2>Workflow Timeline</h2>
+        </div>
+        <p>Each turn groups the response, recalled memory, reasoning, and tool activity into one operator-facing timeline card.</p>
+      </div>
+      <div id="search-bar" class="search-bar" style="display:none">
+        <div class="search-bar-inner">
+          <input id="search-input" type="text" placeholder="Search messages…" autocomplete="off" />
+          <span id="search-count" class="search-count"></span>
+          <button id="search-prev" class="search-nav-btn" title="Previous match (Shift+Enter)" disabled>&#9650;</button>
+          <button id="search-next" class="search-nav-btn" title="Next match (Enter)" disabled>&#9660;</button>
+          <button id="search-close" class="search-nav-btn" title="Close (Escape)">✕</button>
+        </div>
+      </div>
+      <div id="messages"></div>
+      <div id="input-bar">
+        <textarea id="chat-input" placeholder="Ask the agent anything…" rows="1"></textarea>
+        <button id="send-btn" title="Send">▶</button>
+      </div>
+      <div id="processing-bar" class="processing-bar" style="display:none">
+        <span class="processing-dot"></span>
+        <span id="processing-label">Processing…</span>
+      </div>
+    </div>
+    <div id="divider"></div>
+    <div id="term-panel">
+      <div id="right-panel-tabs">
+        <button class="rp-tab active" data-rp-tab="activity">Activity</button>
+        <button class="rp-tab" data-rp-tab="terminal">Terminal</button>
+      </div>
+      <div id="activity-panel" class="rp-view">
+        <div id="activity-feed"></div>
+      </div>
+      <div id="terminal-view" class="rp-view" style="display:none">
+        <div id="terminal"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Theme Panel -->
+  <div id="theme-panel" aria-hidden="true">
+    <div class="theme-panel-header">
+      <div>
+        <div class="panel-kicker">Theme</div>
+        <h3>Atmosphere</h3>
+      </div>
+      <button id="theme-close" class="icon-btn" title="Close">✕</button>
+    </div>
+    <div class="theme-panel-body">
+      <div class="theme-control">
+        <div class="theme-row">
+          <label for="theme-contrast">Contrast</label>
+          <span id="theme-contrast-value" class="theme-value">62</span>
+        </div>
+        <input id="theme-contrast" type="range" min="0" max="100" value="62" />
+      </div>
+
+      <div class="theme-control">
+        <div class="theme-row">
+          <label for="theme-glow">Glow</label>
+          <span id="theme-glow-value" class="theme-value">32</span>
+        </div>
+        <input id="theme-glow" type="range" min="0" max="100" value="32" />
+      </div>
+
+      <div class="theme-control">
+        <div class="theme-row">
+          <label for="theme-motion">Motion</label>
+          <div class="theme-toggle">
+            <input id="theme-motion-toggle" type="checkbox" checked />
+            <span>On</span>
+          </div>
+        </div>
+        <input id="theme-motion" type="range" min="0" max="100" value="28" />
+      </div>
+
+      <div class="theme-control">
+        <div class="theme-row">
+          <label for="theme-reflection">Reflection</label>
+          <span id="theme-reflection-value" class="theme-value">18</span>
+        </div>
+        <input id="theme-reflection" type="range" min="0" max="100" value="18" />
+      </div>
+
+      <div class="theme-control">
+        <div class="theme-row">
+          <label for="theme-grain">Grain</label>
+          <span id="theme-grain-value" class="theme-value">24</span>
+        </div>
+        <input id="theme-grain" type="range" min="0" max="100" value="24" />
+      </div>
+
+      <div class="theme-control">
+        <div class="theme-row">
+          <label for="theme-type-weight">Typography Weight</label>
+          <span id="theme-type-weight-value" class="theme-value">260</span>
+        </div>
+        <input id="theme-type-weight" type="range" min="200" max="400" step="10" value="260" />
+      </div>
+
+      <div class="theme-control">
+        <div class="theme-row">
+          <label for="theme-cursor-glow">Cursor Glow</label>
+          <div class="theme-toggle">
+            <input id="theme-cursor-glow-toggle" type="checkbox" checked />
+            <span>On</span>
+          </div>
+        </div>
+        <input id="theme-cursor-glow" type="range" min="0" max="100" value="35" />
+      </div>
+    </div>
+    <div class="theme-panel-footer">
+      <button id="theme-reset" class="btn-secondary btn-sm" type="button">Reset</button>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settings-overlay" style="display:none">
+    <div class="settings-box">
+      <div class="settings-header">
+        <div>
+          <h3>⚙ APCMS Settings</h3>
+          <p class="settings-subtitle">Tune the memory runtime, backend, and interface behavior from one operator console.</p>
+        </div>
+        <button id="settings-close" class="icon-btn" title="Close">✕</button>
+      </div>
+      <div class="settings-body">
+        <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+          <button class="settings-tab active" data-settings-tab="overview" type="button">Overview</button>
+          <button class="settings-tab" data-settings-tab="apcms" type="button">APCMS Runtime</button>
+          <button class="settings-tab" data-settings-tab="memory" type="button">Memory Backend</button>
+          <button class="settings-tab" data-settings-tab="interface" type="button">Interface</button>
+        </div>
+        <div class="settings-panels">
+          <section class="settings-panel active" data-settings-panel="overview">
+            <div class="setting-group">
+              <h4>Runtime Snapshot</h4>
+              <p class="setting-hint">A quick read on the live memory stack and the path currently used to surface recalled context to the visible agent.</p>
+            </div>
+            <div class="settings-summary-grid">
+              <div class="settings-summary-card">
+                <span class="settings-summary-label">APCMS Runtime</span>
+                <strong id="summary-apcms-status">Loading…</strong>
+                <span id="summary-apcms-detail" class="setting-hint">Waiting for APCMS config</span>
+              </div>
+              <div class="settings-summary-card">
+                <span class="settings-summary-label">Memory Backend</span>
+                <strong id="summary-memory-status">Loading…</strong>
+                <span id="summary-memory-detail" class="setting-hint">Waiting for memory config</span>
+              </div>
+              <div class="settings-summary-card">
+                <span class="settings-summary-label">Injection Path</span>
+                <strong id="summary-injection-mode">Loading…</strong>
+                <span id="summary-injection-detail" class="setting-hint">Recalled memory visibility</span>
+              </div>
+              <div class="settings-summary-card">
+                <span class="settings-summary-label">Local Models</span>
+                <strong id="summary-model-stack">Loading…</strong>
+                <span id="summary-model-detail" class="setting-hint">Gen-Mem and embedder</span>
+              </div>
+            </div>
+            <div class="settings-callout">
+              <strong>What these controls affect</strong>
+              <p>APCMS v2 handles autonomous memory creation (per-turn Gen-Mem) and recall (blocking evolving query). The visible Copilot model receives recalled context as a system-role message before each turn, while Mem0 and local Qdrant remain owned by the APCMS sidecar.</p>
+            </div>
+          </section>
+
+          <section class="settings-panel" data-settings-panel="apcms">
+            <div class="setting-group">
+              <h4>APCMS Runtime</h4>
+              <p class="setting-hint">Controls how APCMS creates durable memories per turn, searches for relevant recall, and tunes blocking recall behavior.</p>
+              <label class="toggle-label">
+                <input type="checkbox" id="apcms-enabled" checked />
+                <span>APCMS Enabled</span>
+              </label>
+            </div>
+            <div class="setting-group">
+              <label for="apcms-max-memories">Max Memories Per Turn</label>
+              <input type="number" id="apcms-max-memories" value="3" min="1" max="10" />
+              <p class="setting-hint">Maximum number of durable memories the Gen-Mem model can create from a single completed turn pair.</p>
+            </div>
+            <div class="setting-group">
+              <label>Recall Cooldown (ms)</label>
+              <input type="number" id="apcms-recall-cooldown" placeholder="45000" />
+              <p class="setting-hint">Prevents the same durable memory from being re-surfaced repeatedly in nearby semantic neighborhoods.</p>
+            </div>
+            <div class="setting-group">
+              <label>Recall Timeout (ms)</label>
+              <input type="number" id="apcms-recall-timeout" placeholder="5000" />
+              <p class="setting-hint">How long the server blocks waiting for the APCMS sidecar to reply with recall results before proceeding without them.</p>
+            </div>
+            <div class="setting-group">
+              <label for="apcms-recall-threshold">Recall Threshold</label>
+              <div class="range-row">
+                <input type="range" id="apcms-recall-threshold" min="0.3" max="1.0" step="0.01" value="0.68" />
+                <span id="apcms-recall-threshold-value" class="setting-pill">0.68</span>
+              </div>
+              <p class="setting-hint">Minimum semantic similarity score for a memory to be included in recall results.</p>
+            </div>
+          </section>
+
+          <section class="settings-panel" data-settings-panel="memory">
+            <div class="setting-group">
+              <h4>Mem0 Backend</h4>
+              <p class="setting-hint">Mem0 stores APCMS memory notes in the shared vector corpus and uses the configured extraction model, embedder, and Qdrant collection.</p>
+              <label class="toggle-label">
+                <input type="checkbox" id="mem-enabled" checked />
+                <span>Mem0 Storage Enabled</span>
+              </label>
+            </div>
+            <div class="setting-group">
+              <h4>LLM (Mem0 Extraction Backend)</h4>
+              <label>Provider</label>
+              <select id="mem-llm-provider">
+                <option value="ollama">Ollama</option>
+                <option value="openai">OpenAI-compatible</option>
+              </select>
+              <label>Model</label>
+              <input type="text" id="mem-llm-model" placeholder="e.g. qwen3:8b" />
+              <label>Base URL <span class="setting-hint">(OpenAI-compatible only)</span></label>
+              <input type="text" id="mem-llm-base-url" placeholder="e.g. http://localhost:11434" />
+              <label>API Key <span class="setting-hint">(leave blank to use env var)</span></label>
+              <input type="password" id="mem-llm-api-key" placeholder="Uses OPENROUTER_API_KEY if blank" />
+            </div>
+            <hr class="setting-divider" />
+            <div class="setting-group">
+              <h4>Embedder (Vector Search)</h4>
+              <label>Provider</label>
+              <select id="mem-emb-provider">
+                <option value="ollama">Ollama</option>
+                <option value="openai">OpenAI-compatible</option>
+              </select>
+              <label>Model</label>
+              <input type="text" id="mem-emb-model" placeholder="e.g. nomic-embed-text" />
+              <label>Base URL</label>
+              <input type="text" id="mem-emb-base-url" placeholder="e.g. http://localhost:11434" />
+              <label>API Key <span class="setting-hint">(OpenAI-compatible only)</span></label>
+              <input type="password" id="mem-emb-api-key" placeholder="Optional" />
+              <label>Embedding Dimensions</label>
+              <input type="number" id="mem-emb-dims" placeholder="768" />
+            </div>
+            <hr class="setting-divider" />
+            <div class="setting-group">
+              <h4>Vector Store</h4>
+              <label>Collection Name</label>
+              <input type="text" id="mem-vs-collection" placeholder="vm_agent_memory" />
+            </div>
+          </section>
+
+          <section class="settings-panel" data-settings-panel="interface">
+            <div class="setting-group">
+              <h4>Interface Behavior</h4>
+              <p class="setting-hint">Controls whether recalled memory is injected as a system-role message before each turn. The indicator light on each turn card shows the live APCMS lifecycle automatically.</p>
+              <label class="toggle-label">
+                <input type="checkbox" id="apcms-injection-enabled" checked />
+                <span>Recalled Memory Injection Enabled</span>
+              </label>
+            </div>
+            <div class="setting-group">
+              <h4>Access &amp; Sharing</h4>
+              <p class="setting-hint">The PIN protects terminal + memory endpoints. Share a link when you need to open this UI on another device.</p>
+              <div class="access-row">
+                <button id="copy-access-link" class="btn-secondary btn-sm" type="button">Copy PIN Link</button>
+                <button id="clear-access-pin" class="btn-secondary btn-sm" type="button">Forget Stored PIN</button>
+                <span id="access-status" class="setting-hint"></span>
+              </div>
+            </div>
+            <div class="settings-callout">
+              <strong>Current visible-agent path</strong>
+              <p>APCMS v2 injects recalled memories as a system-role message prepended to the user prompt. The agent is instructed to silently incorporate these memories with natural "I remember…" phrasing rather than citing APCMS explicitly.</p>
+            </div>
+          </section>
+        </div>
+        <div class="settings-actions">
+          <button id="settings-save" class="btn-primary">Save & Apply</button>
+          <button id="settings-cancel" class="btn-secondary">Cancel</button>
+          <span id="settings-status" class="setting-hint"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Memory Panel (hidden by default, shown via tab) -->
+  <div id="memory-panel" style="display:none">
+    <div class="memory-header">
+      <h3>🧠 Shared APCMS Memories</h3>
+      <div class="memory-controls">
+        <button id="memory-refresh" class="btn-secondary btn-sm" title="Refresh">↻ Refresh</button>
+        <button id="memory-clear-all" class="btn-danger btn-sm" title="Clear all memories">Clear All</button>
+      </div>
+    </div>
+    <div id="memory-list"></div>
+    <div id="memory-status" class="setting-hint" style="padding:12px;"></div>
+  </div>
+
+  <script src="/static/xterm.min.js"></script>
+  <script src="/static/xterm-addon-fit.min.js"></script>
+  <script src="/static/marked.min.js"></script>
+  <script src="/static/app.js?v=17"></script>
+</body>
+</html>

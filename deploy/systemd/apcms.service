@@ -1,0 +1,22 @@
+[Unit]
+Description=Atlas Platform Cognitive Memory Service
+After=network-online.target redis-server.service ollama.service
+Wants=network-online.target redis-server.service ollama.service
+
+[Service]
+Type=simple
+User=eshan
+Group=eshan
+WorkingDirectory=/home/eshan/vm-agent_final
+EnvironmentFile=/etc/vm-agent.env
+ExecStart=/home/eshan/vm-agent_final/.venv/bin/python /home/eshan/vm-agent_final/apcms_sidecar.py
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=apcms
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

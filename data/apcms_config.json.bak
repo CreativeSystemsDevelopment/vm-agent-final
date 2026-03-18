@@ -1,0 +1,37 @@
+{
+  "enabled": true,
+  "redis": {
+    "url": "redis://127.0.0.1:6380/0",
+    "turns_stream": "apcms:turns",
+    "recall_request_stream": "apcms:recall_request",
+    "recall_stream": "apcms:recall",
+    "control_stream": "apcms:control",
+    "rpc_stream": "apcms:rpc",
+    "turns_group": "apcms-genmem",
+    "recall_request_group": "apcms-recall",
+    "recall_group": "vm-agent-server",
+    "rpc_group": "apcms-rpc"
+  },
+  "gen_mem": {
+    "enabled": true,
+    "model": "qwen3:8b",
+    "max_memories_per_turn": 3,
+    "duplicate_window_ms": 300000,
+    "ollama_base_url": "http://localhost:11434"
+  },
+  "recall": {
+    "enabled": true,
+    "model": "qwen3:8b",
+    "cooldown_ms": 15000,
+    "threshold": 0.68,
+    "limit": 4,
+    "timeout_ms": 10000,
+    "ollama_base_url": "http://localhost:11434"
+  },
+  "injection": {
+    "enabled": true,
+    "mode": "system_role",
+    "memory_acknowledgment_mode": "always"
+  },
+  "version": "v2.0"
+}

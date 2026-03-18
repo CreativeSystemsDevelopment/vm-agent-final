@@ -1,0 +1,27 @@
+{
+  "enabled": true,
+  "llm": {
+    "provider": "openai",
+    "config": {
+      "model": "nvidia/llama-3.3-nemotron-super-49b-v1.5",
+      "openai_base_url": "https://openrouter.ai/api/v1",
+      "api_key": "env:OPENROUTER_API_KEY"
+    }
+  },
+  "embedder": {
+    "provider": "openai",
+    "config": {
+      "model": "text-embedding-3-small",
+      "openai_base_url": "https://openrouter.ai/api/v1",
+      "api_key": "env:OPENROUTER_API_KEY"
+    }
+  },
+  "vector_store": {
+    "provider": "qdrant",
+    "config": {
+      "collection_name": "vm_agent_memory",
+      "embedding_model_dims": 1536
+    }
+  },
+  "version": "v1.1"
+}

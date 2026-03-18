@@ -1,0 +1,638 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import socket
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+from redis.asyncio import Redis
+from redis.exceptions import ResponseError
+
+from apcms_runtime import (
+    GLOBAL_MEMORY_AGENT_ID,
+    create_mem0_client,
+    load_apcms_config,
+    load_memory_config,
+)
+
+logging.basicConfig(
+    level=getattr(logging, os.environ.get("APCMS_LOG_LEVEL", "INFO").upper(), logging.INFO),
+    format="%(asctime)s %(name)s %(levelname)s %(message)s",
+)
+log = logging.getLogger("apcms")
+
+
+@dataclass
+class ContextEntry:
+    """One semantic chunk from the live conversation stream."""
+
+    source: str
+    text: str
+    timestamp: float
+
+
+@dataclass
+class ConversationState:
+    """Rolling APCMS state for one conversation id.
+
+    APCMS keeps only a bounded semantic window in memory. Separate recall/gen-mem
+    debounce timestamps let recall and durable-memory creation react on their
+    own schedules even though they consume the same live context stream.
+    """
+
+    entries: deque[ContextEntry] = field(default_factory=deque)
+    total_chars: int = 0
+    recall_due_at: float = 0.0
+    recall_queued: bool = False
+    gen_mem_due_at: float = 0.0
+    gen_mem_queued: bool = False
+    recent_recalls: dict[str, float] = field(default_factory=dict)
+    recent_note_hashes: dict[str, float] = field(default_factory=dict)
+    last_seen_at: float = field(default_factory=time.time)
+
+
+class APCMSService:
+    """Redis-backed autonomous memory sidecar.
+
+    The FastAPI server never talks to Mem0 or Qdrant directly. Instead it sends
+    semantic context here through Redis Streams, and APCMS alone handles durable
+    memory creation plus memory recall.
+    """
+
+    def __init__(self) -> None:
+        self.config = load_apcms_config()
+        self.memory_config = load_memory_config()
+        self.redis: Redis | None = None
+        # APCMS owns the Mem0/Qdrant client so the visible server never fights
+        # the sidecar for local vector-store writes.
+        self.mem0_client = None
+        self.hostname = socket.gethostname()
+        self.context_consumer = f"{self.hostname}-context-{os.getpid()}"
+        self.server_consumer = f"{self.hostname}-server-{os.getpid()}"
+        self.control_consumer = f"{self.hostname}-control-{os.getpid()}"
+        self.rpc_consumer = f"{self.hostname}-rpc-{os.getpid()}"
+        self.conversations: dict[str, ConversationState] = {}
+        self.recall_queue: asyncio.Queue[str] = asyncio.Queue()
+        self.gen_mem_queue: asyncio.Queue[str] = asyncio.Queue()
+        self.tasks: list[asyncio.Task] = []
+        self.http_client = httpx.AsyncClient(timeout=180.0)
+
+    async def start(self) -> None:
+        await self._connect_redis()
+        self.mem0_client = await create_mem0_client(self.memory_config)
+        self.tasks = [
+            asyncio.create_task(self._consume_context_stream(), name="apcms-context"),
+            asyncio.create_task(self._consume_control_stream(), name="apcms-control"),
+            asyncio.create_task(self._consume_rpc_stream(), name="apcms-rpc"),
+            asyncio.create_task(self._recall_worker(), name="apcms-recall"),
+            asyncio.create_task(self._gen_mem_worker(), name="apcms-genmem"),
+            asyncio.create_task(self._cleanup_worker(), name="apcms-cleanup"),
+        ]
+        log.info("APCMS started")
+
+    async def stop(self) -> None:
+        for task in self.tasks:
+            task.cancel()
+        if self.tasks:
+            await asyncio.gather(*self.tasks, return_exceptions=True)
+        self.tasks.clear()
+        if self.mem0_client is not None:
+            try:
+                await self.mem0_client.close()
+            except Exception:
+                pass
+            self.mem0_client = None
+        await self.http_client.aclose()
+        if self.redis is not None:
+            await self.redis.close()
+            self.redis = None
+        log.info("APCMS stopped")
+
+    async def _connect_redis(self) -> None:
+        """Connect to Redis and ensure the stream groups APCMS relies on exist."""
+        redis_cfg = self.config["redis"]
+        self.redis = Redis.from_url(redis_cfg["url"], decode_responses=True)
+        await self.redis.ping()
+        await self._ensure_stream_group(redis_cfg["context_stream"], redis_cfg["context_group"])
+        await self._ensure_stream_group(redis_cfg["control_stream"], f"{redis_cfg['context_group']}-control")
+        await self._ensure_stream_group(redis_cfg["rpc_stream"], redis_cfg["rpc_group"])
+        log.info("Connected to Redis at %s", redis_cfg["url"])
+
+    async def _ensure_stream_group(self, stream_name: str, group_name: str) -> None:
+        assert self.redis is not None
+        try:
+            await self.redis.xgroup_create(stream_name, group_name, id="0-0", mkstream=True)
+        except ResponseError as exc:
+            if "BUSYGROUP" not in str(exc):
+                raise
+
+    async def _consume_context_stream(self) -> None:
+        assert self.redis is not None
+        redis_cfg = self.config["redis"]
+        while True:
+            try:
+                results = await self.redis.xreadgroup(
+                    groupname=redis_cfg["context_group"],
+                    consumername=self.context_consumer,
+                    streams={redis_cfg["context_stream"]: ">"},
+                    count=20,
+                    block=1000,
+                )
+                for _, messages in results:
+                    for message_id, fields in messages:
+                        try:
+                            await self._handle_context_event(fields)
+                        finally:
+                            await self.redis.xack(
+                                redis_cfg["context_stream"], redis_cfg["context_group"], message_id
+                            )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("Context stream consumer failed")
+                await asyncio.sleep(1.0)
+
+    async def _consume_control_stream(self) -> None:
+        assert self.redis is not None
+        redis_cfg = self.config["redis"]
+        control_group = f"{redis_cfg['context_group']}-control"
+        while True:
+            try:
+                results = await self.redis.xreadgroup(
+                    groupname=control_group,
+                    consumername=self.control_consumer,
+                    streams={redis_cfg["control_stream"]: ">"},
+                    count=10,
+                    block=1000,
+                )
+                for _, messages in results:
+                    for message_id, fields in messages:
+                        try:
+                            await self._handle_control_event(fields)
+                        finally:
+                            await self.redis.xack(redis_cfg["control_stream"], control_group, message_id)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("Control stream consumer failed")
+                await asyncio.sleep(1.0)
+
+    async def _consume_rpc_stream(self) -> None:
+        assert self.redis is not None
+        redis_cfg = self.config["redis"]
+        while True:
+            try:
+                results = await self.redis.xreadgroup(
+                    groupname=redis_cfg["rpc_group"],
+                    consumername=self.rpc_consumer,
+                    streams={redis_cfg["rpc_stream"]: ">"},
+                    count=20,
+                    block=1000,
+                )
+                for _, messages in results:
+                    for message_id, fields in messages:
+                        try:
+                            await self._handle_rpc_request(fields)
+                        finally:
+                            await self.redis.xack(
+                                redis_cfg["rpc_stream"], redis_cfg["rpc_group"], message_id
+                            )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("RPC stream consumer failed")
+                await asyncio.sleep(1.0)
+
+    async def _handle_context_event(self, fields: dict[str, str]) -> None:
+        """Append one semantic segment and schedule both APCMS pipelines."""
+        if not self.config.get("enabled", True):
+            return
+
+        conversation_id = (fields.get("conversation_id") or "").strip()
+        source = (fields.get("source") or "").strip()
+        text = (fields.get("text") or "").strip()
+        if not conversation_id or not source or not text:
+            return
+
+        state = self.conversations.setdefault(conversation_id, ConversationState())
+        entry = ContextEntry(source=source, text=text, timestamp=time.time())
+        state.entries.append(entry)
+        state.total_chars += len(text)
+        state.last_seen_at = time.time()
+        self._trim_conversation_state(state)
+        log.debug(
+            "Queued APCMS context segment conversation=%s source=%s chars=%d entries=%d",
+            conversation_id,
+            source,
+            len(text),
+            len(state.entries),
+        )
+        self._schedule_recall(conversation_id, state)
+        self._schedule_gen_mem(conversation_id, state)
+
+    async def _handle_control_event(self, fields: dict[str, str]) -> None:
+        action = (fields.get("action") or "").strip().lower()
+        if action != "reload":
+            return
+        log.info("Reloading APCMS configuration")
+        self.config = load_apcms_config()
+        self.memory_config = load_memory_config()
+        if self.mem0_client is not None:
+            try:
+                await self.mem0_client.close()
+            except Exception:
+                pass
+        self.mem0_client = await create_mem0_client(self.memory_config)
+
+    async def _handle_rpc_request(self, fields: dict[str, str]) -> None:
+        action = (fields.get("action") or "").strip().lower()
+        reply_key = (fields.get("reply_key") or "").strip()
+        if not action or not reply_key:
+            return
+
+        try:
+            if action == "memory_status":
+                payload: dict[str, Any] = {
+                    "ok": True,
+                    "active": self.mem0_client is not None,
+                    "enabled": bool(self.memory_config.get("enabled", True)),
+                }
+            elif action == "memory_list":
+                limit = max(1, min(int(fields.get("limit") or "200"), 500))
+                memories: list[dict[str, Any]] = []
+                if self.mem0_client is not None:
+                    result = await self.mem0_client.get_all(
+                        agent_id=GLOBAL_MEMORY_AGENT_ID,
+                        limit=limit,
+                    )
+                    memories = result.get("results", []) if isinstance(result, dict) else result
+                payload = {"ok": True, "active": self.mem0_client is not None, "memories": memories}
+            elif action == "memory_delete":
+                memory_id = (fields.get("memory_id") or "").strip()
+                if not memory_id:
+                    payload = {"ok": False, "error": "Missing memory_id"}
+                elif self.mem0_client is None:
+                    payload = {"ok": False, "error": "Memory not active"}
+                else:
+                    await self.mem0_client.delete(memory_id)
+                    payload = {"ok": True}
+            elif action == "memory_delete_all":
+                if self.mem0_client is None:
+                    payload = {"ok": False, "error": "Memory not active"}
+                else:
+                    await self.mem0_client.delete_all(agent_id=GLOBAL_MEMORY_AGENT_ID)
+                    payload = {"ok": True}
+            else:
+                payload = {"ok": False, "error": f"Unsupported RPC action: {action}"}
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.exception("APCMS RPC action failed: %s", action)
+            payload = {"ok": False, "error": str(exc)}
+
+        await self._reply_rpc(reply_key, payload)
+
+    def _schedule_recall(self, conversation_id: str, state: ConversationState) -> None:
+        if not self.config.get("enabled", True) or not self.config["recall"].get("enabled", True):
+            return
+        # Debounce collapses bursts of streamed text into one semantic recall
+        # pass instead of searching the vector store on every incoming chunk.
+        state.recall_due_at = time.time() + (self.config["recall"]["debounce_ms"] / 1000.0)
+        if not state.recall_queued:
+            state.recall_queued = True
+            self.recall_queue.put_nowait(conversation_id)
+
+    def _schedule_gen_mem(self, conversation_id: str, state: ConversationState) -> None:
+        if not self.config.get("enabled", True) or not self.config["gen_mem"].get("enabled", True):
+            return
+        # Gen-Mem has its own debounce so durable-memory creation can run less
+        # often than recall without missing context from the same conversation.
+        state.gen_mem_due_at = time.time() + (self.config["gen_mem"]["debounce_ms"] / 1000.0)
+        if not state.gen_mem_queued:
+            state.gen_mem_queued = True
+            self.gen_mem_queue.put_nowait(conversation_id)
+
+    async def _recall_worker(self) -> None:
+        while True:
+            conversation_id = await self.recall_queue.get()
+            state = self.conversations.get(conversation_id)
+            if not state:
+                continue
+            try:
+                await self._wait_until_due(conversation_id, state, kind="recall")
+                state = self.conversations.get(conversation_id)
+                if not state:
+                    continue
+                state.recall_queued = False
+                await self._process_recall(conversation_id, state)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                state = self.conversations.get(conversation_id)
+                if state is not None:
+                    state.recall_queued = False
+                log.exception("Recall worker failed for conversation %s", conversation_id)
+
+    async def _gen_mem_worker(self) -> None:
+        while True:
+            conversation_id = await self.gen_mem_queue.get()
+            state = self.conversations.get(conversation_id)
+            if not state:
+                continue
+            try:
+                await self._wait_until_due(conversation_id, state, kind="gen_mem")
+                state = self.conversations.get(conversation_id)
+                if not state:
+                    continue
+                state.gen_mem_queued = False
+                await self._process_gen_mem(conversation_id, state)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                state = self.conversations.get(conversation_id)
+                if state is not None:
+                    state.gen_mem_queued = False
+                log.exception("Gen-Mem worker failed for conversation %s", conversation_id)
+
+    async def _wait_until_due(self, conversation_id: str, state: ConversationState, kind: str) -> None:
+        due_attr = "recall_due_at" if kind == "recall" else "gen_mem_due_at"
+
+        while True:
+            due_at = getattr(state, due_attr)
+            delay = due_at - time.time()
+            if delay > 0:
+                await asyncio.sleep(delay)
+            current_state = self.conversations.get(conversation_id)
+            if current_state is None:
+                return
+            if getattr(current_state, due_attr) <= due_at + 0.01:
+                return
+            state = current_state
+
+    def _trim_conversation_state(self, state: ConversationState) -> None:
+        """Keep only the newest semantic context that fits APCMS window budgets."""
+        max_pct = max(
+            self.config["gen_mem"]["window_pct"],
+            self.config["recall"]["window_pct"],
+        )
+        max_tokens = max(
+            self.config["gen_mem"]["context_tokens"],
+            self.config["recall"]["context_tokens"],
+        )
+        max_chars = int(max_tokens * (max_pct / 100.0) * 4 * 2.5)
+        while state.entries and state.total_chars > max_chars:
+            dropped = state.entries.popleft()
+            state.total_chars -= len(dropped.text)
+
+    async def _process_recall(self, conversation_id: str, state: ConversationState) -> None:
+        """Run semantic recall and publish memory objects back to the server.
+
+        Recall never writes to memory. It only searches the shared corpus and
+        emits recall events. The visible server decides when those recalled
+        memories can be injected safely into the answering model.
+        """
+        if self.mem0_client is None:
+            return
+        query = self._build_window_text(
+            state,
+            window_pct=self.config["recall"]["window_pct"],
+            context_tokens=self.config["recall"]["context_tokens"],
+        )
+        if not query.strip():
+            return
+        log.debug("Running APCMS recall conversation=%s query_chars=%d", conversation_id, len(query))
+
+        try:
+            result = await self.mem0_client.search(
+                query=query,
+                agent_id=GLOBAL_MEMORY_AGENT_ID,
+                limit=int(self.config["recall"]["limit"]),
+                threshold=float(self.config["recall"]["threshold"]),
+                rerank=True,
+            )
+        except Exception:
+            log.exception("Recall search failed")
+            return
+
+        memories = result.get("results", []) if isinstance(result, dict) else result
+        now = time.time()
+        cooldown = self.config["recall"]["cooldown_ms"] / 1000.0
+        sent = 0
+        for memory in memories or []:
+            memory_id = str(memory.get("id") or "")
+            memory_text = str(memory.get("memory") or "").strip()
+            if not memory_id or not memory_text:
+                continue
+            if now - state.recent_recalls.get(memory_id, 0.0) < cooldown:
+                continue
+
+            # Cooldowns prevent APCMS from repeatedly surfacing the same memory
+            # during a burst of nearby semantically-similar turns.
+            state.recent_recalls[memory_id] = now
+            await self._publish_recall_event(
+                {
+                    "kind": "recall",
+                    "conversation_id": conversation_id,
+                    "memory_id": memory_id,
+                    "memory": memory_text,
+                    "score": str(memory.get("score", "")),
+                    "created_at": str(memory.get("created_at", "")),
+                }
+            )
+            log.info("Recalled memory %s for conversation %s", memory_id, conversation_id)
+            sent += 1
+            if sent >= int(self.config["recall"]["max_injections_per_pass"]):
+                break
+
+    async def _process_gen_mem(self, conversation_id: str, state: ConversationState) -> None:
+        """Create durable memories from the rolling context window.
+
+        The Gen-Mem model decides *what* should be remembered. Mem0 handles
+        storage, embedding, and retrieval indexing, but `infer=False` keeps the
+        stored note text exactly as APCMS generated it.
+        """
+        if self.mem0_client is None:
+            return
+
+        context_text = self._build_window_text(
+            state,
+            window_pct=self.config["gen_mem"]["window_pct"],
+            context_tokens=self.config["gen_mem"]["context_tokens"],
+        )
+        if not context_text.strip():
+            return
+        log.debug("Running Gen-Mem conversation=%s context_chars=%d", conversation_id, len(context_text))
+
+        memories = await self._run_gen_mem_model(context_text)
+        if not memories:
+            log.debug("Gen-Mem returned no durable memories for conversation %s", conversation_id)
+            return
+
+        max_memories = int(self.config["gen_mem"]["max_memories_per_pass"])
+        now = time.time()
+        duplicate_window = self.config["gen_mem"]["duplicate_window_ms"] / 1000.0
+
+        for note in memories[:max_memories]:
+            clean_note = re.sub(r"\s+", " ", note).strip()
+            if not clean_note:
+                continue
+            key = clean_note.lower()
+            if now - state.recent_note_hashes.get(key, 0.0) < duplicate_window:
+                continue
+
+            # Duplicate suppression is purely technical; APCMS is still append-
+            # only at the product level and does not merge or purge memories yet.
+            state.recent_note_hashes[key] = now
+            try:
+                await self.mem0_client.add(
+                    messages=[{"role": "assistant", "content": clean_note}],
+                    agent_id=GLOBAL_MEMORY_AGENT_ID,
+                    metadata={
+                        "application_id": "vm-agent",
+                        "source": "apcms.gen_mem",
+                        "conversation_id": conversation_id,
+                    },
+                    infer=False,
+                )
+                await self._publish_recall_event(
+                    {
+                        "kind": "store",
+                        "conversation_id": conversation_id,
+                        "memory": clean_note,
+                    }
+                )
+                log.info("Stored APCMS memory note for conversation %s: %s", conversation_id, clean_note[:140])
+            except Exception:
+                log.exception("Failed to persist APCMS memory note")
+
+    async def _publish_recall_event(self, payload: dict[str, str]) -> None:
+        assert self.redis is not None
+        redis_cfg = self.config["redis"]
+        payload = {key: value for key, value in payload.items() if value is not None}
+        payload["timestamp"] = str(time.time())
+        await self.redis.xadd(redis_cfg["recall_stream"], payload, maxlen=10000, approximate=True)
+
+    async def _reply_rpc(self, reply_key: str, payload: dict[str, Any]) -> None:
+        assert self.redis is not None
+        await self.redis.lpush(reply_key, json.dumps(payload))
+        await self.redis.expire(reply_key, 30)
+
+    async def _run_gen_mem_model(self, context_text: str) -> list[str]:
+        """Ask the local Qwen Gen-Mem model for durable memory notes."""
+        cfg = self.config["gen_mem"]
+        prompt = f"""
+You are the Atlas-Platform Cognitive Memory Service's Gen-Mem Agent.
+
+Your job is to decide what durable memory should be retained from the current context so it can
+be recalled automatically if this subject is revisited in the future.
+
+Rules:
+- Return only durable memory worth keeping across future work.
+- Ignore APCMS recalled-memory objects and internal system injections.
+- Do not summarize the entire conversation.
+- Prefer concise declarative memory notes.
+- Do not include short-lived task chatter unless it would still matter when revisiting the subject later.
+- Output strict JSON in the shape {{"memories": ["note 1", "note 2"]}}.
+
+Current context:
+{context_text}
+""".strip()
+
+        try:
+            response = await self.http_client.post(
+                f"{cfg['ollama_base_url'].rstrip('/')}/api/generate",
+                json={
+                    "model": cfg["model"],
+                    "prompt": prompt,
+                    "stream": False,
+                    "format": "json",
+                },
+            )
+            response.raise_for_status()
+            body = response.json()
+            content = str(body.get("response") or "").strip()
+            if not content:
+                return []
+            parsed = _extract_json_object(content)
+            if not isinstance(parsed, dict):
+                log.warning("Gen-Mem model returned non-JSON object: %s", content[:200])
+                return []
+            memories = parsed.get("memories")
+            if not isinstance(memories, list):
+                log.warning("Gen-Mem model returned unexpected payload: %s", content[:200])
+                return []
+            return [str(item).strip() for item in memories if str(item).strip()]
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Gen-Mem model request failed")
+            return []
+
+    def _build_window_text(self, state: ConversationState, *, window_pct: int, context_tokens: int) -> str:
+        """Build a newest-first semantic window capped by the configured budget."""
+        max_chars = max(1000, int(context_tokens * (window_pct / 100.0) * 4))
+        remaining = max_chars
+        selected: list[str] = []
+        for entry in reversed(state.entries):
+            chunk = f"[{entry.source}] {entry.text.strip()}"
+            if not chunk.strip():
+                continue
+            chunk = chunk[-remaining:] if len(chunk) > remaining else chunk
+            selected.append(chunk)
+            remaining -= len(chunk)
+            if remaining <= 0:
+                break
+        return "\n".join(reversed(selected))
+
+    async def _cleanup_worker(self) -> None:
+        while True:
+            await asyncio.sleep(300)
+            cutoff = time.time() - 7200
+            stale = [
+                conversation_id
+                for conversation_id, state in self.conversations.items()
+                if state.last_seen_at < cutoff
+            ]
+            for conversation_id in stale:
+                self.conversations.pop(conversation_id, None)
+
+
+def _extract_json_object(text: str) -> Any:
+    text = text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?", "", text).strip()
+        text = re.sub(r"```$", "", text).strip()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}", text, re.S)
+        if not match:
+            return None
+        try:
+            return json.loads(match.group(0))
+        except json.JSONDecodeError:
+            return None
+
+
+async def _main() -> None:
+    service = APCMSService()
+    await service.start()
+    try:
+        while True:
+            await asyncio.sleep(3600)
+    finally:
+        await service.stop()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(_main())
+    except KeyboardInterrupt:
+        pass

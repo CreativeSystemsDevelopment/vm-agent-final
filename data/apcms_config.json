@@ -1,0 +1,35 @@
+{
+  "enabled": true,
+  "redis": {
+    "url": "redis://127.0.0.1:6380/0",
+    "turns_stream": "apcms:turns",
+    "recall_request_stream": "apcms:recall_request",
+    "recall_stream": "apcms:recall",
+    "control_stream": "apcms:control",
+    "rpc_stream": "apcms:rpc",
+    "turns_group": "apcms-genmem",
+    "recall_request_group": "apcms-recall",
+    "recall_group": "vm-agent-server",
+    "rpc_group": "apcms-rpc"
+  },
+  "gen_mem": {
+    "enabled": true,
+    "model": "nvidia/llama-3.3-nemotron-super-49b-v1.5",
+    "max_memories_per_turn": 3,
+    "duplicate_window_ms": 300000
+  },
+  "recall": {
+    "enabled": true,
+    "model": "nvidia/llama-3.3-nemotron-super-49b-v1.5",
+    "cooldown_ms": 15000,
+    "threshold": 0.68,
+    "limit": 4,
+    "timeout_ms": 10000
+  },
+  "injection": {
+    "enabled": true,
+    "mode": "system_role",
+    "memory_acknowledgment_mode": "always"
+  },
+  "version": "v2.0"
+}

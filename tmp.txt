@@ -1,0 +1,3 @@
+Hello! This text has been EDITED successfully ✓
+Created during a file I/O test on Atlas Platform.
+Edit confirmed: original line 1 was replaced.
